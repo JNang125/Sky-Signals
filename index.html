@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Clive Hustle: Lost in Space</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #000;
+      color: #fff;
+      font-family: Arial, sans-serif;
+    }
+    #gameContainer {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+    }
+    canvas {
+      border: 4px solid #44ffcc;
+      background: #050816;
+      image-rendering: pixelated;
+    }
+  </style>
+</head>
+<body>
+  <div id="gameContainer">
+    <canvas id="game" width="800" height="600"></canvas>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const WIDTH = canvas.width;
+    const HEIGHT = canvas.height;
+
+    // ======================
+    // INPUT
+    // ======================
+    const keys = {};
+
+    window.addEventListener("keydown", (e) => {
+      keys[e.key.toLowerCase()] = true;
+
+      // Prevent arrow keys scrolling the page
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)) {
+        e.preventDefault();
+      }
+
+      // Title screen start
+      if (gameState.mode === "title" && (e.key === " " || e.key === "Enter")) {
+        startGame();
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      keys[e.key.toLowerCase()] = false;
+    });
+
+    // ======================
+    // GAME STATE
+    // ======================
+
+    const gameState = {
+      mode: "title", // "title" | "play" | "dialogue" | "shipMenu"
+      currentPlanetId: "neonopolis",
+      dialogue: null,
+      missionFlags: {
+        // M1: Talk to Vega -> Gribb -> back to Vega
+        talkedToVegaOnce: false,
+        acceptedMission1: false,
+        talkedToGribb: false,
+        returnedToVega: false
+      },
+      player: {
+        x: 100,
+        y: 100,
+        w: 22,
+        h: 22,
+        speed: 2.4
+      }
+    };
+
+    // ======================
+    // MAP / PLANETS / NPCs
+    // ======================
+
+    class NPC {
+      constructor(name, x, y, color, linesFunc, onComplete) {
+        this.name = name;
+        this.x = x;
+        this.y = y;
+        this.w = 24;
+        this.h = 24;
+        this.color = color;
+        this.linesFunc = linesFunc; // function returning array of strings
+        this.onComplete = onComplete || null;
+      }
+    }
+
+    class Planet {
+      constructor(id, displayName, bgColor, obstacles, npcs, shipZone) {
+        this.id = id;
+        this.displayName = displayName;
+        this.bgColor = bgColor;
+        this.obstacles = obstacles || [];
+        this.npcs = npcs || [];
+        this.shipZone = shipZone;
+      }
+    }
+
+    // Utility: simple rect
+    function rect(x, y, w, h) {
+      return { x, y, w, h };
+    }
+
+    // Ship zone (same style on each map)
+    const defaultShipZone = rect(700, 250, 80, 100);
+
+    // PLANET DEFINITIONS
+
+    // Neonopolis-7 (hub)
+    const neonopolis = new Planet(
+      "neonopolis",
+      "Neonopolis-7",
+      "#050016",
+      [
+        rect(150, 80, 120, 60),
+        rect(350, 120, 180, 60),
+        rect(200, 300, 140, 80),
+        rect(450, 360, 160, 80)
+      ],
+      [],
+      defaultShipZone
+    );
+
+    // Bogswamp-5
+    const bogswamp = new Planet(
+      "bogswamp",
+      "Bogswamp-5",
+      "#021807",
+      [
+        rect(100, 250, 200, 80),
+        rect(400, 150, 200, 60),
+        rect(280, 380, 120, 80)
+      ],
+      [],
+      defaultShipZone
+    );
+
+    // Astraford Colony
+    const astraford = new Planet(
+      "astraford",
+      "Astraford Colony",
+      "#1a1720",
+      [
+        rect(150, 150, 80, 60),
+        rect(270, 150, 80, 60),
+        rect(390, 150, 80, 60),
+        rect(510, 150, 80, 60),
+        rect(200, 320, 80, 60),
+        rect(320, 320, 80, 60),
+        rect(440, 320, 80, 60)
+      ],
+      [],
+      defaultShipZone
+    );
+
+    const planets = {
+      neonopolis,
+      bogswamp,
+      astraford
+    };
+
+    // ======================
+    // NPC SETUP
+    // ======================
+
+    function setupNPCs() {
+      // Captain Vega on Neonopolis (missions)
+      const vega = new NPC(
+        "Captain Vega",
+        240,
+        220,
+        "#ffcc33",
+        () => {
+          const flags = gameState.missionFlags;
+          if (!flags.talkedToVegaOnce) {
+            return [
+              "VEGA: Clive? You finally woke up.",
+              "You blacked out on the party shuttle. The others are gone.",
+              "Listen. Something pulled us off-course. We're in uncharted space.",
+              "Your first task: head to Bogswamp-5 and talk to Elder Gribb.",
+              "He knows things about... rifts like this.",
+              "(Use the ship on the right, press E, then press '2' for Bogswamp-5.)"
+            ];
+          } else if (flags.acceptedMission1 && !flags.talkedToGribb) {
+            return [
+              "VEGA: Bogswamp-5, Clive. Elder Gribb.",
+              "Try not to sink in whatever that green stuff is."
+            ];
+          } else if (flags.acceptedMission1 && flags.talkedToGribb && !flags.returnedToVega) {
+            return [
+              "VEGA: You're back. What did the old swamp sage say?",
+              "So there IS a rift, and we're stuck on the wrong side of it...",
+              "The others might still be alive out there.",
+              "We'll need to visit other colonies, other worlds.",
+              "But for now, take a breather. Explore. Meet the locals.",
+              "Mission Complete: 'First Contact'."
+            ];
+          } else if (flags.returnedToVega) {
+            return [
+              "VEGA: Good work, Clive.",
+              "The galaxy's bigger and weirder than we thought.",
+              "We'll figure out the next move. Keep your suit handy."
+            ];
+          } else {
+            return [
+              "VEGA: Keep moving, Clive.",
+              "There are answers out there. Somewhere."
+            ];
+          }
+        },
+        () => {
+          const flags = gameState.missionFlags;
+          if (!flags.talkedToVegaOnce) {
+            flags.talkedToVegaOnce = true;
+            flags.acceptedMission1 = true;
+          } else if (flags.acceptedMission1 && flags.talkedToGribb && !flags.returnedToVega) {
+            flags.returnedToVega = true;
+          }
+        }
+      );
+
+      // Vendor Zaxx (flavor)
+      const zaxx = new NPC(
+        "Vendor Zaxx",
+        480,
+        260,
+        "#33ccff",
+        () => {
+          return [
+            "ZAXX: Fresh neon noodles, imported starlight, second-hand jetpacks!",
+            "ZAXX: You look lost. That's good for business.",
+            "ZAXX: Come back when you've got some credits. Or secrets. I trade in both."
+          ];
+        }
+      );
+
+      neonopolis.npcs.push(vega, zaxx);
+
+      // Elder Gribb on Bogswamp
+      const gribb = new NPC(
+        "Elder Gribb",
+        180,
+        210,
+        "#88ff66",
+        () => {
+          const flags = gameState.missionFlags;
+          if (!flags.acceptedMission1) {
+            return [
+              "GRIBB: Hrrm. A human. Rare.",
+              "You stumble through the dark and don't even know why you're here."
+            ];
+          } else if (!flags.talkedToGribb) {
+            return [
+              "GRIBB: The stars bent the wrong way the night you arrived.",
+              "Something opened. A rift. You slipped through.",
+              "Your crew? Scattered along the seam.",
+              "Find the cracks in the sky, little astronaut.",
+              "And remember: not everything wants to go back home."
+            ];
+          } else {
+            return [
+              "GRIBB: The bog remembers. The rift remembers.",
+              "So should you."
+            ];
+          }
+        },
+        () => {
+          if (gameState.missionFlags.acceptedMission1) {
+            gameState.missionFlags.talkedToGribb = true;
+          }
+        }
+      );
+
+      // Bog local
+      const bogLocal = new NPC(
+        "Slurp",
+        420,
+        260,
+        "#66ffaa",
+        () => [
+          "SLURP: You stepped in the good mud. That'll never wash out.",
+          "SLURP: If you see glowing bubbles, don't poke them. Or do. I'm not your boss."
+        ]
+      );
+
+      bogswamp.npcs.push(gribb, bogLocal);
+
+      // Astraford NPC
+      const mrsKline = new NPC(
+        "Mrs. Kline",
+        250,
+        210,
+        "#ffaaaa",
+        () => [
+          "MRS. KLINE: Oh, hello dear. New on the block?",
+          "We built this little neighborhood after the abduction.",
+          "It's not Earth... but the lawns stay green and the sky stays wrong.",
+          "MRS. KLINE: If you see a man in a silver helmet, tell him dinner's at six."
+        ]
+      );
+
+      const paperboy = new NPC(
+        "Paperboy",
+        450,
+        260,
+        "#ddddff",
+        () => [
+          "PAPERBOY: Extra, extra! Space-time shattered, read all about it!",
+          "Just kidding. Nobody reads the paper anymore."
+        ]
+      );
+
+      astraford.npcs.push(mrsKline, paperboy);
+    }
+
+    setupNPCs();
+
+    // ======================
+    // UTILS
+    // ======================
+
+    function getCurrentPlanet() {
+      return planets[gameState.currentPlanetId];
+    }
+
+    function aabb(a, b) {
+      return (
+        a.x < b.x + b.w &&
+        a.x + a.w > b.x &&
+        a.y < b.y + b.h &&
+        a.y + a.h > b.y
+      );
+    }
+
+    function clamp(val, min, max) {
+      return Math.max(min, Math.min(max, val));
+    }
+
+    function startGame() {
+      gameState.mode = "play";
+      gameState.currentPlanetId = "neonopolis";
+      gameState.player.x = 120;
+      gameState.player.y = 260;
+    }
+
+    // ======================
+    // DIALOGUE
+    // ======================
+
+    function startDialogue(npc) {
+      const lines = npc.linesFunc();
+      gameState.mode = "dialogue";
+      gameState.dialogue = {
+        npc,
+        lines,
+        index: 0
+      };
+    }
+
+    function advanceDialogue() {
+      if (!gameState.dialogue) return;
+      const dlg = gameState.dialogue;
+      dlg.index++;
+      if (dlg.index >= dlg.lines.length) {
+        // End dialogue
+        if (dlg.npc && typeof dlg.npc.onComplete === "function") {
+          dlg.npc.onComplete();
+        }
+        gameState.dialogue = null;
+        gameState.mode = "play";
+      }
+    }
+
+    // Dialogue input (space / enter)
+    window.addEventListener("keydown", (e) => {
+      if (gameState.mode === "dialogue") {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          advanceDialogue();
+        }
+      } else if (gameState.mode === "shipMenu") {
+        if (e.key === "1") {
+          travelToPlanet("neonopolis");
+        } else if (e.key === "2") {
+          travelToPlanet("bogswamp");
+        } else if (e.key === "3") {
+          travelToPlanet("astraford");
+        } else if (e.key === "Escape") {
+          gameState.mode = "play";
+        }
+      }
+    });
+
+    // ======================
+    // SHIP / PLANET TRAVEL
+    // ======================
+
+    function openShipMenu() {
+      gameState.mode = "shipMenu";
+    }
+
+    function travelToPlanet(id) {
+      const target = planets[id];
+      if (!target) return;
+      gameState.currentPlanetId = id;
+      // Put Clive near the ship in each map
+      gameState.player.x = target.shipZone.x + target.shipZone.w / 2 - gameState.player.w / 2;
+      gameState.player.y = target.shipZone.y + target.shipZone.h + 10;
+      gameState.mode = "play";
+    }
+
+    // ======================
+    // UPDATE
+    // ======================
+
+    function update() {
+      if (gameState.mode === "play") {
+        updatePlayer();
+      }
+    }
+
+    function updatePlayer() {
+      const p = gameState.player;
+      const planet = getCurrentPlanet();
+      let dx = 0;
+      let dy = 0;
+
+      if (keys["arrowup"] || keys["w"]) dy -= 1;
+      if (keys["arrowdown"] || keys["s"]) dy += 1;
+      if (keys["arrowleft"] || keys["a"]) dx -= 1;
+      if (keys["arrowright"] || keys["d"]) dx += 1;
+
+      if (dx !== 0 || dy !== 0) {
+        const len = Math.hypot(dx, dy) || 1;
+        dx = (dx / len) * p.speed;
+        dy = (dy / len) * p.speed;
+      }
+
+      // Attempt movement with simple obstacle collision
+      const next = { x: p.x + dx, y: p.y + dy, w: p.w, h: p.h };
+
+      // Boundaries
+      next.x = clamp(next.x, 0, WIDTH - p.w);
+      next.y = clamp(next.y, 0, HEIGHT - p.h);
+
+      // Obstacles
+      let blocked = false;
+      for (const ob of planet.obstacles) {
+        if (aabb(next, ob)) {
+          blocked = true;
+          break;
+        }
+      }
+
+      if (!blocked) {
+        p.x = next.x;
+        p.y = next.y;
+      }
+
+      // Interactions
+      if (keys["e"]) {
+        handleInteraction();
+        // small debounce so holding E doesn't spam
+        keys["e"] = false;
+      }
+    }
+
+    function handleInteraction() {
+      const p = gameState.player;
+      const planet = getCurrentPlanet();
+
+      // Near NPC?
+      const interactRange = 24;
+      let closestNPC = null;
+      let closestDist = Infinity;
+
+      for (const npc of planet.npcs) {
+        const dx = (npc.x + npc.w / 2) - (p.x + p.w / 2);
+        const dy = (npc.y + npc.h / 2) - (p.y + p.h / 2);
+        const dist = Math.hypot(dx, dy);
+        if (dist < interactRange && dist < closestDist) {
+          closestDist = dist;
+          closestNPC = npc;
+        }
+      }
+
+      if (closestNPC) {
+        startDialogue(closestNPC);
+        return;
+      }
+
+      // Ship interaction
+      if (aabb(p, planet.shipZone)) {
+        openShipMenu();
+      }
+    }
+
+    // ======================
+    // DRAW
+    // ======================
+
+    function draw() {
+      ctx.clearRect(0, 0, WIDTH, HEIGHT);
+
+      if (gameState.mode === "title") {
+        drawTitleScreen();
+        return;
+      }
+
+      const planet = getCurrentPlanet();
+
+      // Background
+      ctx.fillStyle = planet.bgColor;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+      // Fake "stars" for a light parallax vibe
+      ctx.fillStyle = "#111";
+      for (let i = 0; i < 50; i++) {
+        const x = (i * 37) % WIDTH;
+        const y = (i * 91) % HEIGHT;
+        ctx.fillRect(x, y, 2, 2);
+      }
+
+      // Obstacles / buildings
+      ctx.fillStyle = "#202030";
+      if (planet.id === "neonopolis") ctx.fillStyle = "#241043";
+      if (planet.id === "bogswamp") ctx.fillStyle = "#053511";
+      if (planet.id === "astraford") ctx.fillStyle = "#2c2838";
+
+      for (const ob of planet.obstacles) {
+        ctx.fillRect(ob.x, ob.y, ob.w, ob.h);
+      }
+
+      // Ship zone
+      ctx.fillStyle = "#444";
+      ctx.fillRect(planet.shipZone.x, planet.shipZone.y, planet.shipZone.w, planet.shipZone.h);
+      ctx.fillStyle = "#88ffee";
+      ctx.fillRect(planet.shipZone.x + 10, planet.shipZone.y + 10, planet.shipZone.w - 20, planet.shipZone.h - 20);
+
+      // Player
+      const p = gameState.player;
+      ctx.fillStyle = "#ffdd55";
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+
+      // Helmet outline
+      ctx.strokeStyle = "#ffffff";
+      ctx.strokeRect(p.x, p.y, p.w, p.h);
+
+      // NPCs
+      const planetNpcs = planet.npcs;
+      for (const npc of planetNpcs) {
+        ctx.fillStyle = npc.color;
+        ctx.fillRect(npc.x, npc.y, npc.w, npc.h);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "12px Arial";
+        ctx.fillText(npc.name, npc.x - 5, npc.y - 4);
+      }
+
+      // HUD
+      drawHUD();
+
+      // Dialogue
+      if (gameState.mode === "dialogue" && gameState.dialogue) {
+        drawDialogueBox();
+      }
+
+      // Ship menu
+      if (gameState.mode === "shipMenu") {
+        drawShipMenu();
+      }
+    }
+
+    function drawTitleScreen() {
+      ctx.fillStyle = "#000010";
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+      ctx.fillStyle = "#44ffcc";
+      ctx.font = "40px Arial";
+      ctx.textAlign = "center";
+      ctx.fillText("CLIVE HUSTLE: LOST IN SPACE", WIDTH / 2, HEIGHT / 2 - 40);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "20px Arial";
+      ctx.fillText("An early-2000s-style open world adventure in outer space.", WIDTH / 2, HEIGHT / 2 + 10);
+      ctx.fillText("Press SPACE or ENTER to start", WIDTH / 2, HEIGHT / 2 + 60);
+
+      ctx.textAlign = "left";
+    }
+
+    function drawHUD() {
+      ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+      ctx.fillRect(0, 0, WIDTH, 60);
+
+      ctx.fillStyle = "#44ffcc";
+      ctx.font = "16px Arial";
+      ctx.textAlign = "left";
+      const planet = getCurrentPlanet();
+      ctx.fillText("Planet: " + planet.displayName, 20, 24);
+
+      // Mission objective text
+      ctx.fillStyle = "#ffffff";
+      const flags = gameState.missionFlags;
+      let objective = "Explore the sector. Talk to people. Press E near NPCs.";
+      if (!flags.talkedToVegaOnce) {
+        objective = "Find Captain Vega on Neonopolis-7.";
+      } else if (flags.acceptedMission1 && !flags.talkedToGribb) {
+        objective = "Travel to Bogswamp-5 and speak with Elder Gribb.";
+      } else if (flags.acceptedMission1 && flags.talkedToGribb && !flags.returnedToVega) {
+        objective = "Return to Captain Vega on Neonopolis-7.";
+      } else if (flags.returnedToVega) {
+        objective = "Mission 1 complete. Free roam or explore Astraford Colony.";
+      }
+      ctx.fillText("Objective: " + objective, 20, 44);
+
+      // Controls
+      ctx.textAlign = "right";
+      ctx.fillText("Move: Arrows/WASD  |  Interact: E  |  Ship Menu: stand in ship + E", WIDTH - 20, 24);
+      ctx.textAlign = "left";
+    }
+
+    function drawDialogueBox() {
+      const dlg = gameState.dialogue;
+      const text = dlg.lines[dlg.index] || "";
+
+      const boxHeight = 140;
+      ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+      ctx.fillRect(0, HEIGHT - boxHeight, WIDTH, boxHeight);
+
+      ctx.strokeStyle = "#44ffcc";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(8, HEIGHT - boxHeight + 8, WIDTH - 16, boxHeight - 16);
+
+      ctx.fillStyle = "#44ffcc";
+      ctx.font = "16px Arial";
+      ctx.fillText("Dialogue", 20, HEIGHT - boxHeight + 30);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "16px Arial";
+      wrapText(text, 20, HEIGHT - boxHeight + 60, WIDTH - 40, 20);
+
+      ctx.fillStyle = "#aaaaaa";
+      ctx.font = "14px Arial";
+      ctx.fillText("Press SPACE or ENTER to continue", WIDTH - 280, HEIGHT - 20);
+    }
+
+    function wrapText(text, x, y, maxWidth, lineHeight) {
+      const words = text.split(" ");
+      let line = "";
+
+      for (let n = 0; n < words.length; n++) {
+        const testLine = line + words[n] + " ";
+        const metrics = ctx.measureText(testLine);
+        const testWidth = metrics.width;
+        if (testWidth > maxWidth && n > 0) {
+          ctx.fillText(line, x, y);
+          line = words[n] + " ";
+          y += lineHeight;
+        } else {
+          line = testLine;
+        }
+      }
+      ctx.fillText(line, x, y);
+    }
+
+    function drawShipMenu() {
+      const w = 420;
+      const h = 220;
+      const x = WIDTH / 2 - w / 2;
+      const y = HEIGHT / 2 - h / 2;
+
+      ctx.fillStyle = "rgba(0, 0, 0, 0.9)";
+      ctx.fillRect(x, y, w, h);
+
+      ctx.strokeStyle = "#44ffcc";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x + 4, y + 4, w - 8, h - 8);
+
+      ctx.fillStyle = "#44ffcc";
+      ctx.font = "20px Arial";
+      ctx.textAlign = "center";
+      ctx.fillText("Ship Navigation", WIDTH / 2, y + 40);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "16px Arial";
+      ctx.fillText("[1] Neonopolis-7 (hub)", WIDTH / 2, y + 80);
+      ctx.fillText("[2] Bogswamp-5 (swamp world)", WIDTH / 2, y + 110);
+      ctx.fillText("[3] Astraford Colony (retro suburb)", WIDTH / 2, y + 140);
+
+      ctx.fillStyle = "#aaaaaa";
+      ctx.font = "14px Arial";
+      ctx.fillText("Press 1 / 2 / 3 to travel, or ESC to cancel.", WIDTH / 2, y + 180);
+
+      ctx.textAlign = "left";
+    }
+
+    // ======================
+    // MAIN LOOP
+    // ======================
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    loop();
+  </script>
+</body>
+</html>
